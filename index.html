@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Studio Flor Nails · Reservas</title>
+<meta name="description" content="Reserve seu horário com a Evelyn no Studio Flor Nails, em Ubatuba-SP.">
+<meta name="theme-color" content="#8c2344">
+<meta property="og:title" content="Studio Flor Nails · Reserve seu horário">
+<meta property="og:description" content="Escolha o serviço, o dia e o horário. Pagamento por Pix.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,500&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="handle"><span>@studioflor_nails</span><span>UBATUBA · SP</span></div>
+  <h1>Studio Flor <i>Nails</i></h1>
+  <p class="sub" id="who">Evelyn Felix · Especialista em molde F1</p>
+  <div class="steps" id="steps" aria-hidden="true"></div>
+  <main id="main"><p class="empty">Carregando horários…</p></main>
+  <p class="foot" id="foot"></p>
+</div>
+<script src="vendor/supabase.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="common.js"></script>
+<script>
+{
+const { sb, esc, brl, longDate, cap, mask, phone, wa, dur, pix, toast, copy, today, addDays, parse } = SF;
+const $ = s => document.querySelector(s);
+const slug = (new URLSearchParams(location.search).get('s') || (location.pathname.match(/\/r\/([\w-]+)/) || [])[1] || 'studioflor').toLowerCase();
+const SAVE = 'sf-reserva-' + slug;
+const S = { step: 0, perfil: null, svc: null, slots: {}, day: null, hora: null, nome: '', whats: '', obs: '', res: null, file: null, sent: false, pay: false, fails: 0, charge: null, paid: false, manual: false, err: '' };
+const load = () => { try { const o = JSON.parse(localStorage.getItem(SAVE) || 'null'); if (o && o.res && o.res.codigo) Object.assign(S, o); } catch {} };
+const save = () => { try { localStorage.setItem(SAVE, JSON.stringify({ step: S.step, svc: S.svc, day: S.day, hora: S.hora, nome: S.nome, whats: S.whats, obs: S.obs, res: S.res, sent: S.sent, pay: S.pay, paid: S.paid, manual: S.manual })); } catch {} };
+const clear = () => { try { localStorage.removeItem(SAVE); } catch {} };
+const go = n => { S.step = n; S.err = ''; if (S.res) save(); render(); scrollTo({ top: 0, behavior: 'smooth' }); };
+
+async function boot() {
+  const { data, error } = await sb.rpc('public_perfil', { p_slug: slug });
+  if (error || !data) { $('#main').innerHTML = '<div class="card empty"><p><b>As reservas online estão fechadas no momento.</b></p><p>Fale direto com a Evelyn pelo WhatsApp.</p></div>'; return; }
+  S.perfil = data;
+  if (!data.pix_chave) {
+    $('#main').innerHTML = `<div class="card empty"><p><b>A agenda online abre em breve.</b></p><p>Por enquanto, fale direto com a Evelyn pra marcar seu horário.</p>
+      <a class="btn block" target="_blank" rel="noopener" href="${esc(wa(data.whatsapp_dona, 'Oi, Evelyn! Quero marcar um horário 💅'))}">Chamar no WhatsApp</a></div>`;
+    return;
+  }
+  $('#who').textContent = (data.profissional || 'Evelyn Felix') + ' · Especialista em molde F1';
+  $('#foot').textContent = [data.endereco, data.regras].filter(Boolean).join(' · ');
+  load();
+  if (S.res && S.step === 3 && !S.manual && !S.paid) { render(); criarPix(); return; }
+  render();
+}
+
+async function loadSlots() {
+  S.slots = {}; S.loading = true; render();
+  const ini = today(), fim = addDays(ini, 30);
+  const { data, error } = await sb.rpc('public_disponibilidade', { p_slug: slug, p_servico_id: S.svc.id, p_data_inicio: ini, p_data_fim: fim });
+  S.loading = false;
+  if (error) { S.err = 'Não consegui carregar os horários. Confira sua internet e tente de novo.'; render(); return; }
+  (data || []).forEach(r => { (S.slots[r.data] = S.slots[r.data] || []).push(r.hora); });
+  const days = Object.keys(S.slots).sort();
+  if (!days.includes(S.day)) { S.day = days[0] || null; S.hora = null; }
+  render();
+}
+
+const sinal = () => Math.round(+S.svc.preco * (+S.perfil.sinal_pct || 50)) / 100;
+const valor = () => { const calc = S.perfil.cobranca === 'sinal' ? sinal() : +S.svc.preco; return S.res && +S.res.valor_reserva > 0 ? Math.min(+S.res.valor_reserva, calc) : calc; };
+const resumo = () => `<div class="sum">
+  <div><span>Serviço</span><b>${esc(S.svc.nome)}</b></div>
+  <div><span>Quando</span><b>${esc(cap(longDate(S.day)))} · ${esc(S.hora)}</b></div>
+  <div><span>Duração</span><b>${esc(dur(S.svc.dur))}</b></div>
+  <div><span>Valor</span><b class="money">${brl(S.svc.preco)}</b></div>
+  ${S.perfil.cobranca === 'sinal' ? `<div><span>Sinal no Pix (${+S.perfil.sinal_pct}%)</span><b class="money">${brl(valor())}</b></div>` : ''}
+</div>`;
+const steps = n => $('#steps').innerHTML = [0, 1, 2, 3, 4].map(i => `<i class="${i === n ? 'on' : ''}"></i>`).join('');
+const errBox = () => S.err ? `<div class="err" role="alert">${esc(S.err)}</div>` : '';
+
+function render() {
+  const P = S.perfil; if (!P) return; steps(Math.min(S.step, 4));
+  const m = $('#main');
+  if (S.step === 0) {
+    m.innerHTML = `<h2>Escolha o <i>serviço</i></h2>${errBox()}` + (P.servicos.length ? P.servicos.map(s => `<button class="svc" data-svc="${esc(s.id)}"><b>${esc(s.nome)}</b><span class="p">${brl(s.preco)}</span><small>${esc(dur(s.dur))}</small></button>`).join('')
+      : '<div class="card empty">Nenhum serviço disponível agora.</div>');
+  }
+  if (S.step === 1) {
+    const days = Object.keys(S.slots).sort();
+    m.innerHTML = `<button class="back" data-go="0">← Serviços</button><h2>Dia e <i>horário</i></h2><p class="sub" style="margin:-6px 0 14px">${esc(S.svc.nome)} · ${esc(dur(S.svc.dur))}</p>${errBox()}` +
+      (S.loading ? '<p class="empty">Procurando horários livres…</p>' : !days.length ? '<div class="card empty"><p>Sem horários livres nos próximos 30 dias.</p><p>Chama a Evelyn no WhatsApp que ela tenta te encaixar.</p></div>' :
+      `<div class="days">${days.map(d => { const w = parse(d).toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', ''); const mo = parse(d).toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '');
+        return `<button class="chip" data-day="${d}" aria-pressed="${d === S.day}"><small>${d === today() ? 'hoje' : esc(w)}</small><b>${+d.slice(8)}</b><small>${esc(mo)}</small></button>`; }).join('')}</div>
+      <h3>${esc(cap(longDate(S.day)))}</h3>
+      <div class="times">${(S.slots[S.day] || []).map(h => `<button class="time" data-hora="${esc(h)}" aria-pressed="${h === S.hora}">${esc(h)}</button>`).join('')}</div>
+      <div style="margin-top:18px"><button class="btn block" data-go="2" ${S.hora ? '' : 'disabled'}>Continuar</button></div>`);
+    const c = m.querySelector('.chip[aria-pressed=true]'); c && c.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }
+  if (S.step === 2) {
+    m.innerHTML = `<button class="back" data-go="1">← Horários</button><h2>Seus <i>dados</i></h2>${errBox()}
+    <form id="fDados" class="card" novalidate>
+      <label>Seu nome<input id="nome" autocomplete="name" value="${esc(S.nome)}" required></label>
+      <label>WhatsApp com DDD<input id="whats" inputmode="tel" autocomplete="tel" placeholder="(12) 99999-9999" value="${esc(S.whats)}" required></label>
+      <label>Observação (opcional)<textarea id="obs" placeholder="Ex: quero francesinha, tenho alergia a…">${esc(S.obs)}</textarea></label>
+      ${resumo()}
+      <button class="btn block" type="submit" id="bRes">Reservar horário</button>
+      <p class="note" style="margin-bottom:0">Na próxima tela você paga o sinal de ${+S.perfil.sinal_pct}% no Pix pra confirmar o horário.</p>
+    </form>`;
+  }
+  if (S.step === 3 && !S.manual) {
+    const v = valor(), resto = Math.max(0, +S.svc.preco - v), c = S.charge;
+    if (S.paid) { go(6); return; }
+    m.innerHTML = `<div class="ok">Horário pré-reservado · código <b>${esc(S.res.codigo)}</b></div>
+    <h2>Confirme com o <i>sinal</i></h2>${errBox()}
+    <div class="card">${resumo()}
+      <p style="margin:0 0 6px"><b>Seu horário só é confirmado com o sinal de ${+P.sinal_pct}% (${brl(v)}).</b></p>
+      <p class="note" style="margin:0 0 14px">O sinal é descontado do valor: no dia você paga só ${brl(resto)}. Em caso de falta sem aviso, o sinal não é devolvido.</p>
+      ${c ? '' : `<button class="btn block" id="bPay" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Gerando seu Pix…' : 'Fazer pagamento do sinal · ' + brl(v)}</button>`}
+    </div>
+    ${c ? `<div class="card" style="text-align:center;margin-top:12px">
+      <p class="sub">Pix do sinal</p>
+      <div class="arch" style="border:0;padding:6px 0 0"><div class="big">${brl(c.valor)}</div></div>
+      ${+c.taxa > 0 ? `<p class="note" style="margin:2px 0 0">Sinal ${brl(c.sinal)} + taxa do Pix ${brl(c.taxa)}</p>` : ''}
+      <div class="qr" aria-label="QR Code do Pix">${c.qr_code_base64 ? `<img alt="QR Code do Pix" src="data:image/png;base64,${esc(c.qr_code_base64)}">` : ''}</div>
+      <p class="note">No app do banco: Pix → Ler QR Code, ou use o Copia e Cola:</p>
+      <div class="code" id="code">${esc(c.qr_code || '')}</div>
+      <button class="btn block" data-copy="1">Copiar código Pix</button>
+      <p class="ok" style="margin:14px 0 0" role="status">⏳ Assim que o Pix cair, esta tela confirma sozinha. Não precisa mandar comprovante.</p>
+    </div>
+    <div style="margin-top:14px"><button class="btn block ghost" id="bCheck">Já paguei</button></div>` : ''}
+
+    <div style="margin-top:14px"><button class="btn block ghost" id="bBack">← Voltar e corrigir a reserva</button></div>
+    <p class="note">Sem o Pix, o horário é liberado em ${+P.expira_horas || 2}h.</p>`;
+    if (c) m.dataset.code = c.qr_code || '';
+  }
+  if (S.step === 6) {
+    m.innerHTML = `<div class="ok">✅ Pix recebido! Seu horário está <b>confirmado</b>.</div>
+    <section class="arch"><div class="note">Reserva ${esc(S.res.codigo)}</div><div class="big">${esc(S.hora)}</div><div class="who">${esc(cap(longDate(S.day)))}</div><p class="sub">${esc(S.svc.nome)}</p></section>
+    <div class="card" style="margin-top:14px"><p style="margin-top:0">Avise a Evelyn: a mensagem já vai pronta.</p>
+      <a class="btn block" id="bWa" href="${esc(waUrl())}" target="_blank" rel="noopener">Enviar no WhatsApp da Evelyn</a></div>
+    <div style="margin-top:14px"><button class="btn block ghost" data-go="5">Concluir</button></div>`;
+  }
+  if (S.step === 3 && S.manual) {
+    const v = valor(), resto = Math.max(0, +S.svc.preco - v);
+    const code = pix({ chave: P.pix_chave, nome: P.pix_nome, cidade: P.pix_cidade, valor: v, txid: S.res.codigo });
+    let qr = ''; try { const q = qrcode(0, 'M'); q.addData(code); q.make(); qr = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch {}
+    m.dataset.code = code;
+    m.innerHTML = `<div class="ok">Horário pré-reservado · código <b>${esc(S.res.codigo)}</b></div>
+    <h2>Confirme com o <i>sinal</i></h2>
+    <div class="card">${resumo()}
+      <p style="margin:0 0 6px"><b>Seu horário só é confirmado com o sinal de ${+P.sinal_pct}% (${brl(v)}).</b></p>
+      <p class="note" style="margin:0 0 14px">O sinal é descontado do valor: no dia você paga só ${brl(resto)}. Em caso de falta sem aviso, o sinal não é devolvido.</p>
+      ${S.pay ? '' : `<button class="btn block" id="bPay">Fazer pagamento do sinal · ${brl(v)}</button>`}
+    </div>
+    ${S.pay ? `<div class="card" style="text-align:center;margin-top:12px">
+      <p class="sub">Pix do sinal para</p>
+      <div class="arch" style="border:0;padding:6px 0 0"><div class="big">${brl(v)}</div><div class="who">${esc(P.pix_nome)}</div></div>
+      <div class="qr" aria-label="QR Code do Pix">${qr}</div>
+      <p class="note">No app do banco: Pix → Ler QR Code, ou use o Copia e Cola:</p>
+      <div class="code" id="code">${esc(code)}</div>
+      <button class="btn block" data-copy="1">Copiar código Pix</button>
+    </div>
+    <div style="margin-top:14px"><button class="btn block" data-go="4">Já fiz o Pix → enviar comprovante</button></div>` : ''}
+
+    <div style="margin-top:14px"><button class="btn block ghost" id="bBack">← Voltar e corrigir a reserva</button></div>
+    <p class="note">Sem o Pix, o horário é liberado em ${+P.expira_horas || 2}h.</p>`;
+  }
+  if (S.step === 4) {
+    const libera = S.sent || S.fails >= 2;
+    m.innerHTML = `<button class="back" data-go="3">← Pix</button><h2>Envie o <i>comprovante</i></h2>${errBox()}
+    <div class="card">
+      <label class="drop" for="file" id="dropLbl"><input type="file" id="file" accept="image/*,application/pdf"><span style="font-size:28px">📎</span><span id="fileTxt">${S.sent ? 'Comprovante enviado ✓' : 'Toque para escolher o print do comprovante do Pix'}</span><small class="note">Foto ou PDF, até 5 MB</small></label>
+      <img id="prev" class="preview" alt="" hidden>
+      <button class="btn block" id="bUp" style="margin-top:12px" ${S.sent ? 'hidden' : 'disabled'}>Enviar comprovante</button>
+      ${libera ? `<div style="margin-top:14px"><a class="btn block" id="bWa" href="${esc(waUrl())}" target="_blank" rel="noopener">Enviar no WhatsApp da Evelyn</a>
+        <p class="note">A mensagem já vai pronta. Anexe o print do comprovante na conversa e toque em enviar.</p></div>`
+        : '<p class="note" style="margin-bottom:0">Depois de enviar o comprovante, libera o botão pra mandar a mensagem pronta no WhatsApp da Evelyn.</p>'}
+    </div>
+    ${libera ? '<div style="margin-top:14px"><button class="btn block ghost" data-go="5">Concluir</button></div>' : ''}`;
+  }
+  if (S.step === 5) {
+    m.innerHTML = `<section class="arch"><div class="note">Reserva ${esc(S.res.codigo)}</div><div class="big">${esc(S.hora)}</div><div class="who">${esc(cap(longDate(S.day)))}</div><p class="sub">${esc(S.svc.nome)}</p></section>
+    <div class="card" style="margin-top:14px"><p style="margin-top:0"><b>Reserva feita!</b> Seu horário fica garantido assim que a Evelyn confirmar o Pix. Ela te responde no WhatsApp.</p>
+    <a class="btn block ghost" id="ics" download="studio-flor-${esc(S.res.codigo)}.ics">Adicionar à minha agenda</a></div>
+    <div style="margin-top:14px"><button class="btn block" id="novo">Fazer outra reserva</button></div>`;
+    $('#ics').href = icsUrl();
+  }
+}
+function waUrl() {
+  const P = S.perfil, v = valor(), resto = Math.max(0, +S.svc.preco - v);
+  const msg = `Oi, Evelyn! Fiz minha reserva pelo site 💅\n\n` +
+    `✅ *${S.svc.nome}*\n📅 ${cap(longDate(S.day))} às ${S.hora}\n👤 ${S.nome}\n\n` +
+    `💰 Sinal de ${brl(v)} (${+P.sinal_pct}%) pago no Pix${S.paid ? ' ✅ confirmado pelo sistema' : ''}\n💳 Restante no dia: ${brl(resto)}\n🔖 Código ${S.res.codigo}` +
+    (S.paid ? '' : `\n\nSegue o comprovante do Pix 👇`);
+  return wa(P.whatsapp_dona, msg);
+}
+function icsUrl() {
+  const [y, mo, d] = S.day.split('-'); const [h, mi] = S.hora.split(':');
+  const st = new Date(+y, mo - 1, +d, +h, +mi), en = new Date(st.getTime() + (+S.svc.dur || 60) * 60000);
+  const f = t => t.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Studio Flor//Reservas//PT', 'BEGIN:VEVENT', 'UID:' + S.res.codigo + '@studioflor', 'DTSTAMP:' + f(new Date()), 'DTSTART:' + f(st), 'DTEND:' + f(en),
+    'SUMMARY:' + S.svc.nome + ' · Studio Flor Nails', 'DESCRIPTION:Reserva ' + S.res.codigo + (S.perfil.endereco ? '\\n' + S.perfil.endereco : ''), (S.perfil.endereco ? 'LOCATION:' + S.perfil.endereco : 'LOCATION:Ubatuba - SP'),
+    'BEGIN:VALARM', 'TRIGGER:-PT2H', 'ACTION:DISPLAY', 'DESCRIPTION:Unhas daqui a 2h', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+  return URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
+}
+
+async function reservar(e) {
+  e.preventDefault();
+  S.nome = $('#nome').value.trim(); S.whats = $('#whats').value; S.obs = $('#obs').value.trim();
+  if (S.nome.length < 2) { S.err = 'Escreve seu nome, por favor.'; return render(); }
+  if (!/^55\d{10,11}$/.test(phone(S.whats))) { S.err = 'Confere o WhatsApp com DDD, ex: (12) 99999-9999.'; return render(); }
+  const b = $('#bRes'); b.disabled = true; b.textContent = 'Reservando…';
+  const { data, error } = await sb.rpc('public_reservar', { p_slug: slug, p_servico_id: S.svc.id, p_data: S.day, p_hora: S.hora, p_nome: S.nome, p_whatsapp: S.whats, p_obs: S.obs });
+  if (error || !data) { S.err = 'Não consegui reservar agora. Confere sua internet e tenta de novo.'; return render(); }
+  if (!data.ok) {
+    S.err = data.erro || 'Não consegui reservar. Tenta de novo.';
+    if (/hor[aá]rio/i.test(S.err)) { S.hora = null; S.step = 1; await loadSlots(); S.err = data.erro; return render(); }
+    return render();
+  }
+  S.res = { codigo: data.codigo, valor_reserva: data.valor_reserva }; S.sent = false; save(); go(3);
+}
+
+// Back from the payment screen: cancels the Pix and frees the slot, keeping what
+// the client typed so she can fix the service, date or details.
+async function voltar(t) {
+  if (!confirm('Voltar e corrigir? O Pix desta reserva será cancelado e o horário fica livre de novo.')) return;
+  t.disabled = true; t.textContent = 'Cancelando o Pix…'; stopPoll();
+  let st = null;
+  try {
+    const r = await fetch(SF.PIX_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: 'cancelar', codigo: S.res.codigo, whatsapp: S.whats }) });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) st = j.status;
+  } catch {}
+  if (!st) { // Automatic Pix unavailable: cancel directly (only works without a Mercado Pago charge).
+    const { data } = await sb.rpc('public_cancelar', { p_codigo: S.res.codigo, p_whatsapp: S.whats });
+    if (data) st = 'cancelado';
+  }
+  if (st === 'confirmado') { S.paid = true; save(); toast('Seu Pix já tinha sido pago: o horário está confirmado.'); go(6); return; }
+  if (!st) { t.disabled = false; t.textContent = '← Voltar e corrigir a reserva'; if (!S.manual && S.charge) startPoll(); toast('Não consegui cancelar agora. Tente de novo em instantes.'); return; }
+  clear(); Object.assign(S, { res: null, sent: false, pay: false, fails: 0, charge: null, paid: false, manual: false, file: null, hora: null, slots: {} });
+  toast('Pix cancelado. Corrija o que precisar e reserve de novo.');
+  go(0);
+}
+let poll;
+const stopPoll = () => { clearInterval(poll); poll = null; };
+async function criarPix() {
+  S.busy = true; S.err = ''; render();
+  try {
+    const r = await fetch(SF.PIX_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ codigo: S.res.codigo, whatsapp: S.whats }) });
+    const j = await r.json().catch(() => ({}));
+    S.busy = false;
+    if (r.status === 503 || j.modo === 'manual') { S.manual = true; S.pay = true; save(); return render(); }
+    if (j.status === 'confirmado') { S.paid = true; save(); return go(6); }
+    if (!r.ok || !j.qr_code) { S.err = j.erro || 'Não consegui gerar o Pix. Tenta de novo.'; return render(); }
+    S.charge = j; render(); startPoll();
+    setTimeout(() => document.querySelector('.qr')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+  } catch { S.busy = false; S.err = 'Sem conexão. Confere a internet e tenta de novo.'; render(); }
+}
+async function checar() {
+  try {
+    const r = await fetch(SF.PIX_API + '?codigo=' + encodeURIComponent(S.res.codigo) + '&whatsapp=' + encodeURIComponent(S.whats), { cache: 'no-store' });
+    const j = await r.json().catch(() => ({}));
+    if (j.status === 'confirmado') { stopPoll(); S.paid = true; save(); go(6); return true; }
+    if (j.status && j.status !== 'reservado') { stopPoll(); S.err = 'Essa reserva expirou. Faça uma nova reserva.'; S.charge = null; render(); }
+  } catch {}
+  return false;
+}
+function startPoll() { stopPoll(); poll = setInterval(checar, 4000); }
+async function enviar() {
+  const f = S.file; if (!f) return;
+  if (f.size > 5 * 1024 * 1024) { S.err = 'Arquivo maior que 5 MB. Manda um print da tela.'; return render(); }
+  const b = $('#bUp'); b.disabled = true; b.textContent = 'Enviando…';
+  const ext = (f.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'jpg';
+  const path = `${S.res.codigo}/${Date.now()}.${ext}`;
+  const up = await sb.storage.from('comprovantes').upload(path, f, { contentType: f.type || 'image/jpeg', upsert: false });
+  if (up.error) { S.fails = (S.fails || 0) + 1; S.err = S.fails >= 2 ? 'O envio falhou de novo. Manda o print direto no WhatsApp da Evelyn pelo botão abaixo.' : 'Não consegui enviar o arquivo. Confere a internet e tenta de novo.'; return render(); }
+  const { data, error } = await sb.rpc('public_anexar_comprovante', { p_codigo: S.res.codigo, p_whatsapp: S.whats, p_path: path });
+  if (error || !data) { S.fails = 2; S.err = 'O arquivo subiu, mas não consegui ligar à sua reserva. Manda o print também pelo WhatsApp.'; }
+  S.sent = !up.error; save(); render(); if (S.sent) toast('Comprovante enviado!');
+}
+
+document.addEventListener('click', async e => {
+  const t = e.target.closest('[data-svc],[data-day],[data-hora],[data-go],[data-copy],#bUp,#bPay,#bCheck,#bBack,#novo'); if (!t) return;
+  if (t.dataset.svc) { S.svc = S.perfil.servicos.find(s => s.id === t.dataset.svc); S.hora = null; go(1); loadSlots(); return; }
+  if (t.dataset.day) { S.day = t.dataset.day; S.hora = null; render(); return; }
+  if (t.dataset.hora) { S.hora = t.dataset.hora; render(); return; }
+  if (t.dataset.go) { const n = +t.dataset.go; if (S.res && n < 3) { clear(); S.res = null; S.sent = false; S.pay = false; S.fails = 0; S.charge = null; S.paid = false; S.manual = false; stopPoll(); } go(n); if (n === 1 && !Object.keys(S.slots).length) loadSlots(); return; }
+  if (t.dataset.copy) { copy($('#main').dataset.code, 'Código Pix copiado! Cole no app do banco.'); return; }
+  if (t.id === 'bUp') { enviar(); return; }
+  if (t.id === 'bPay') { if (S.manual) { S.pay = true; save(); render(); setTimeout(() => document.querySelector('.qr')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); } else criarPix(); return; }
+  if (t.id === 'bCheck') { t.disabled = true; t.textContent = 'Conferindo…'; const ok = await checar(); if (!ok) { t.disabled = false; t.textContent = 'Já paguei'; toast('Ainda não chegou. Pode levar até 1 minuto, a tela confirma sozinha.'); } return; }
+  if (t.id === 'bBack') { voltar(t); return; }
+  if (t.id === 'novo') { clear(); Object.assign(S, { step: 0, svc: null, day: null, hora: null, res: null, sent: false, pay: false, fails: 0, charge: null, paid: false, manual: false, file: null, slots: {} }); stopPoll(); render(); }
+});
+document.addEventListener('change', e => {
+  if (e.target.id !== 'file') return; const f = e.target.files[0]; if (!f) return;
+  S.file = f; S.err = ''; $('#fileTxt').textContent = f.name; $('#bUp').disabled = false;
+  const p = $('#prev'); if (f.type.startsWith('image/')) { p.src = URL.createObjectURL(f); p.hidden = false; } else p.hidden = true;
+});
+document.addEventListener('input', e => { if (e.target.id === 'whats') { const c = e.target.selectionStart === e.target.value.length; e.target.value = mask(e.target.value); if (c) e.target.selectionStart = e.target.selectionEnd = e.target.value.length; } });
+document.addEventListener('submit', e => { if (e.target.id === 'fDados') reservar(e); });
+boot();
+}
+</script>
+</body>
+</html>

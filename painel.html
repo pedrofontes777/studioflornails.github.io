@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Painel de Reservas · Studio Flor</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#8c2344">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,500&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+<style>
+.tabs{display:flex;gap:6px;margin:16px 0;overflow-x:auto}
+.tabs button{flex:0 0 auto;border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:9px 15px;font-weight:600;cursor:pointer;min-height:42px;color:var(--wine)}
+.tabs button[aria-selected=true]{background:var(--wine);color:#fff;border-color:var(--wine)}
+.tabs .n{display:inline-grid;place-items:center;min-width:20px;height:20px;border-radius:10px;background:var(--rose);color:#fff;font-size:11px;margin-left:6px;padding:0 5px}
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:14px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px}
+.kpi small{display:block;color:var(--mute);font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+.kpi b{font:700 22px/1.2 "Playfair Display",serif;color:var(--wine);font-variant-numeric:tabular-nums}
+.sec{margin:20px 0 8px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.sec h3{margin:0;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+.it{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:13px 14px;margin-bottom:8px}
+.it.hot{border-color:var(--rose);box-shadow:0 0 0 3px color-mix(in srgb,var(--rose) 18%,transparent)}
+.it .top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.it .nm{font-weight:700}
+.it .tg{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:0 0 auto;max-width:42%}.it .tg .tag{white-space:normal;text-align:center}
+.it .meta{color:var(--mute);font-size:13px}
+.it .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px}
+.hr{display:grid;grid-template-columns:72px repeat(4,minmax(0,1fr));gap:6px;align-items:center;margin-bottom:6px;font-size:13px}
+.hr input[type=time]{padding:6px;min-height:38px;font-size:14px}
+.hr label{margin:0;display:flex;gap:6px;align-items:center;color:var(--ink)}
+.hr input[type=checkbox]{width:18px;height:18px;min-height:0;margin:0}
+.hrh{font-size:11px;color:var(--mute);font-weight:600}
+.sw{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-bottom:1px dashed var(--line)}
+.sw input{width:22px;height:22px;min-height:0;margin:0;flex:0 0 auto}
+.sheet{position:fixed;inset:0;background:rgba(40,8,20,.55);display:grid;place-items:end center;z-index:50}
+.sheet>div{background:var(--panel);width:min(640px,100%);max-height:92vh;overflow:auto;border-radius:20px 20px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom))}
+.sheet img{max-width:100%;border-radius:12px;display:block;margin:0 auto}
+@media(min-width:720px){.sheet{place-items:center}.sheet>div{border-radius:20px}}
+@media(max-width:420px){.hr{grid-template-columns:58px repeat(4,minmax(0,1fr));gap:4px}.hr input[type=time]{font-size:12px;padding:4px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="handle"><span>PAINEL DE RESERVAS</span><button class="back" id="sair" hidden style="min-height:0;padding:0">Sair</button></div>
+  <div id="app"><p class="empty">Carregando…</p></div>
+</div>
+<script src="vendor/supabase.js"></script>
+<script src="common.js"></script>
+<script>
+{
+const { sb, esc, brl, today, addDays, longDate, shortDate, cap, phone, fill, wa, dur, normKey, keyType, toast, copy, mask } = SF;
+const $ = s => document.querySelector(s);
+const D = { uid: null, cfg: null, at: [], cli: {}, svc: {}, svcList: [], blq: [], tab: 'reservas' };
+const WD = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
+async function start() {
+  const { data } = await sb.auth.getSession();
+  if (!data.session) return login();
+  D.uid = data.session.user.id; $('#sair').hidden = false;
+  await loadAll(); render(); live();
+}
+function login(msg) {
+  $('#sair').hidden = true;
+  $('#app').innerHTML = `<h1>Studio Flor <i>Nails</i></h1><p class="sub">Entre com o mesmo e-mail e senha do app da agenda.</p>
+  <form id="fLogin" class="card" style="margin-top:16px">${msg ? `<div class="err">${esc(msg)}</div>` : ''}
+    <label>E-mail<input id="em" type="email" autocomplete="username" required></label>
+    <label>Senha<input id="pw" type="password" autocomplete="current-password" required></label>
+    <button class="btn block" id="bLogin">Entrar</button></form>`;
+}
+async function loadAll() {
+  const ini = addDays(today(), -120), fim = addDays(today(), 90);
+  const [c, s, a, cl, b] = await Promise.all([
+    sb.from('config').select('*').eq('user_id', D.uid).maybeSingle(),
+    sb.from('servicos').select('id,nome,preco,dur,publico').order('nome'),
+    sb.from('atendimentos').select('*').gte('data', ini).lte('data', fim).order('data').order('hora'),
+    sb.from('clientes').select('id,nome,whats'),
+    sb.from('bloqueios').select('*').gte('data', today()).order('data'),
+  ]);
+  const err = [c, s, a, cl, b].find(r => r.error);
+  if (err) { toast('Erro ao carregar: ' + err.error.message); }
+  D.cfg = c.data; D.svcList = s.data || []; D.svc = Object.fromEntries(D.svcList.map(x => [x.id, x]));
+  D.at = a.data || []; D.cli = Object.fromEntries((cl.data || []).map(x => [x.id, x])); D.blq = b.data || [];
+}
+
+const expired = a => a.status === 'reservado' && !a.comprovante_path && (Date.now() - new Date(a.created_at).getTime()) > (+D.cfg?.expira_horas || 2) * 3600e3;
+const nome = a => D.cli[a.cliente_id]?.nome || 'Cliente';
+const svcN = a => D.svc[a.servico_id]?.nome || 'Serviço';
+const falta = a => Math.max(0, (+a.preco || 0) - (a.pago ? +a.preco : (+a.valor_pago || 0)));
+const vars = a => ({ nome: nome(a).split(' ')[0], data: longDate(a.data), hora: a.hora, servico: svcN(a) });
+
+function groups() {
+  const t = today();
+  const pend = D.at.filter(a => a.status === 'reservado' && !expired(a));
+  const exp = D.at.filter(expired);
+  const prox = D.at.filter(a => a.data >= t && ['agendado', 'confirmado'].includes(a.status));
+  const deve = D.at.filter(a => ['agendado', 'confirmado', 'feito'].includes(a.status) && falta(a) > 0.009);
+  return { pend, exp, prox, deve };
+}
+function card(a, kind) {
+  const c = D.cli[a.cliente_id] || {};
+  const online = a.origem === 'online' ? '<span class="tag">online</span> ' : '';
+  let tag = '', acts = '';
+  if (kind === 'pend') {
+    tag = a.comprovante_path ? '<span class="tag ok">comprovante enviado</span>' : a.mp_payment_id ? '<span class="tag warn">Pix gerado, aguardando</span>' : '<span class="tag warn">aguardando Pix</span>';
+    acts = `${a.comprovante_path ? `<button class="btn sm ghost" data-ver="${a.id}">Ver comprovante</button>` : ''}
+      <button class="btn sm" data-ok="${a.id}">Confirmar Pix</button><button class="btn sm ghost" data-nao="${a.id}">Recusar</button>`;
+  } else if (kind === 'exp') {
+    tag = '<span class="tag bad">expirou sem Pix</span>';
+    acts = `<button class="btn sm ghost" data-ok="${a.id}">Confirmar mesmo assim</button><button class="btn sm ghost" data-nao="${a.id}">Cancelar e avisar</button>`;
+  } else if (kind === 'deve') {
+    tag = `<span class="tag warn">falta ${brl(falta(a))}</span>`;
+    acts = `<button class="btn sm" data-pago="${a.id}">Marcar pago</button>${c.whats ? `<a class="btn sm ghost" target="_blank" rel="noopener" href="${esc(wa(c.whats, fill('Oi, {nome}! Passando pra lembrar do restante de ' + brl(falta(a)) + ' do seu horário de {data} ({servico}). Pode ser no Pix mesmo 🤍', vars(a))))}">Cobrar no WhatsApp</a>` : ''}`;
+  } else {
+    tag = a.status === 'confirmado' ? (a.pago_em ? '<span class="tag ok">sinal pago · automático</span>' : '<span class="tag ok">confirmado</span>') : '<span class="tag">agendado</span>';
+    if (falta(a) > 0.009) tag += ` <span class="tag warn">falta ${brl(falta(a))}</span>`;
+    acts = c.whats ? `<a class="btn sm ghost" target="_blank" rel="noopener" href="${esc('https://wa.me/' + phone(c.whats))}">WhatsApp</a>` : '';
+  }
+  const val = a.valor_reserva != null && kind === 'pend' ? ` · Pix de <b class="money">${brl(a.valor_reserva)}</b>` : '';
+  return `<div class="it ${kind === 'pend' && a.comprovante_path ? 'hot' : ''}"><div class="top"><div><div class="nm">${esc(nome(a))}</div>
+    <div class="meta">${esc(cap(shortDate(a.data)))} · ${esc(a.hora)} · ${esc(svcN(a))}${a.codigo ? ' · ' + esc(a.codigo) : ''}</div>
+    <div class="meta">${brl(a.preco)}${val}${c.whats ? ' · ' + esc(mask(c.whats)) : ''}</div>${a.obs ? `<div class="meta">“${esc(a.obs)}”</div>` : ''}</div>
+    <div class="tg">${online}${tag}</div></div>${acts ? `<div class="acts">${acts}</div>` : ''}</div>`;
+}
+
+function render() {
+  if (!D.cfg) { $('#app').innerHTML = '<div class="card empty">Não encontrei as configurações desta conta. Abra o app da agenda uma vez e volte aqui.</div>'; return; }
+  const g = groups();
+  const tabs = `<div class="tabs" role="tablist">
+    <button role="tab" data-tab="reservas" aria-selected="${D.tab === 'reservas'}">Reservas${g.pend.length ? `<span class="n">${g.pend.length}</span>` : ''}</button>
+    <button role="tab" data-tab="pagar" aria-selected="${D.tab === 'pagar'}">Falta pagar${g.deve.length ? `<span class="n">${g.deve.length}</span>` : ''}</button>
+    <button role="tab" data-tab="ajustes" aria-selected="${D.tab === 'ajustes'}">Ajustes</button></div>`;
+  const link = SF.bookingUrl(D.cfg.slug);
+  const head = `<h1>Oi, <i>${esc((D.cfg.profissional || 'Evelyn').split(' ')[0])}</i></h1>
+    <div class="row between" style="margin-top:6px"><span class="note" style="overflow-wrap:anywhere">${esc(link.replace(/^https?:\/\//, ''))}</span>
+    <span class="row"><button class="btn sm ghost" data-copylink="1">Copiar link</button><a class="btn sm ghost" href="${esc(link)}" target="_blank" rel="noopener">Abrir</a></span></div>
+    ${!D.cfg.reservas_ativas ? '<div class="err" style="margin-top:10px">As reservas online estão desligadas. Ligue em Ajustes.</div>' : ''}
+    ${!D.cfg.pix_chave ? '<div class="err" style="margin-top:10px">Sem chave Pix cadastrada: as clientes reservam, mas não veem QR Code. Cadastre em Ajustes.</div>' : ''}`;
+  let body = '';
+  if (D.tab === 'reservas') {
+    const hoje = D.at.filter(a => a.data === today() && ['agendado', 'confirmado', 'feito'].includes(a.status));
+    const sem = D.at.filter(a => a.data >= today() && a.data <= addDays(today(), 6) && ['agendado', 'confirmado'].includes(a.status));
+    body = `<div class="kpis"><div class="kpi"><small>Aguardando</small><b>${g.pend.length}</b></div><div class="kpi"><small>Hoje</small><b>${hoje.length}</b></div><div class="kpi"><small>7 dias</small><b>${sem.length}</b></div></div>
+    <div class="sec"><h3>Aguardando confirmação</h3></div>${g.pend.map(a => card(a, 'pend')).join('') || '<div class="it empty">Nenhuma reserva esperando Pix.</div>'}
+    ${g.exp.length ? `<div class="sec"><h3>Expiradas sem Pix</h3><span class="note">o horário já voltou a ficar livre</span></div>${g.exp.map(a => card(a, 'exp')).join('')}` : ''}
+    <div class="sec"><h3>Próximos horários</h3></div>${g.prox.slice(0, 40).map(a => card(a, 'prox')).join('') || '<div class="it empty">Nada marcado ainda.</div>'}`;
+  }
+  if (D.tab === 'pagar') {
+    const tot = g.deve.reduce((s, a) => s + falta(a), 0);
+    body = `<div class="kpis" style="grid-template-columns:1fr 1fr"><div class="kpi"><small>A receber</small><b>${brl(tot)}</b></div><div class="kpi"><small>Clientes</small><b>${new Set(g.deve.map(a => a.cliente_id)).size}</b></div></div>
+    ${g.deve.map(a => card(a, 'deve')).join('') || '<div class="it empty">Ninguém devendo. 🎉</div>'}`;
+  }
+  if (D.tab === 'ajustes') body = ajustes();
+  $('#app').innerHTML = head + tabs + body;
+}
+
+function ajustes() {
+  const c = D.cfg, h = c.horarios || {}, kt = keyType(c.pix_chave);
+  const showKey = kt === 'celular' ? mask(c.pix_chave) : c.pix_chave;
+  return `<form id="fCfg">
+  <div class="card"><h3>Pix</h3>
+    <div class="grid2"><label>Tipo da chave<select id="pix_tipo">${[['cpf', 'CPF'], ['cnpj', 'CNPJ'], ['celular', 'Celular'], ['email', 'E-mail'], ['aleatoria', 'Aleatória']].map(([v, l]) => `<option value="${v}" ${v === kt ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <label>Chave Pix<input id="pix_chave" value="${esc(showKey)}" placeholder="Cole a chave aqui"></label></div>
+    <div class="grid2"><label>Nome no Pix<input id="pix_nome" maxlength="25" value="${esc(c.pix_nome)}"></label><label>Cidade<input id="pix_cidade" maxlength="15" value="${esc(c.pix_cidade)}"></label></div>
+    <div class="grid2"><label>Cobrar no Pix<select id="cobranca"><option value="integral" ${c.cobranca === 'integral' ? 'selected' : ''}>Valor integral</option><option value="sinal" ${c.cobranca === 'sinal' ? 'selected' : ''}>Só um sinal</option></select></label>
+    <label>Sinal (%)<input id="sinal_pct" type="number" min="10" max="100" step="5" value="${+c.sinal_pct}"></label></div>
+    <p class="note" style="margin:0">Use o nome exatamente como aparece no banco. A chave pode ser trocada quando quiser.</p>
+  </div>
+  <div class="card" style="margin-top:12px"><h3>Página de reservas</h3>
+    <div class="sw"><span>Reservas online ligadas</span><input type="checkbox" id="reservas_ativas" ${c.reservas_ativas ? 'checked' : ''}></div>
+    <div class="grid2" style="margin-top:10px"><label>WhatsApp do Studio<input id="whatsapp_dona" inputmode="tel" value="${esc(mask(c.whatsapp_dona))}"></label><label>Nome na página<input id="nome_exibicao" value="${esc(c.nome_exibicao)}"></label></div>
+    <label>Endereço<input id="endereco" value="${esc(c.endereco)}" placeholder="Rua, número, bairro · Ubatuba"></label>
+    <label>Regras (aparecem no rodapé)<textarea id="regras" placeholder="Ex: tolerância de 15 min. Remarcação com 24h de antecedência.">${esc(c.regras)}</textarea></label>
+  </div>
+  <div class="card" style="margin-top:12px"><h3>Horário de atendimento</h3>
+    <div class="hr hrh"><span>Dia</span><span>Abre</span><span>Fecha</span><span>Pausa</span><span>Volta</span></div>
+    ${[1, 2, 3, 4, 5, 6, 0].map(d => { const x = h[d] || {}; return `<div class="hr" data-wd="${d}"><label><input type="checkbox" class="ab" ${x.aberto ? 'checked' : ''}>${WD[d]}</label>
+      <input type="time" class="i" value="${esc(x.inicio || '09:00')}"><input type="time" class="f" value="${esc(x.fim || '18:00')}"><input type="time" class="pi" value="${esc(x.pausa_inicio || '')}"><input type="time" class="pf" value="${esc(x.pausa_fim || '')}"></div>`; }).join('')}
+    <div class="grid2" style="margin-top:10px"><label>Intervalo entre horários (min)<input id="passo_min" type="number" min="10" step="5" value="${+c.passo_min}"></label><label>Antecedência mínima (h)<input id="antecedencia_horas" type="number" min="0" value="${+c.antecedencia_horas}"></label>
+    <label>Abrir agenda por (dias)<input id="janela_dias" type="number" min="1" max="120" value="${+c.janela_dias}"></label><label>Liberar sem Pix após (h)<input id="expira_horas" type="number" min="1" value="${+c.expira_horas}"></label></div>
+  </div>
+  <div class="card" style="margin-top:12px"><h3>Mensagens</h3>
+    <label>Quando confirmar o Pix<textarea id="t_reserva_ok">${esc(c.t_reserva_ok)}</textarea></label>
+    <label>Quando recusar<textarea id="t_reserva_recusa">${esc(c.t_reserva_recusa)}</textarea></label>
+    <p class="note" style="margin:0">Use {nome}, {data}, {hora} e {servico}.</p>
+  </div>
+  <button class="btn block" style="margin-top:14px" id="bSave">Salvar ajustes</button>
+  </form>
+  <div class="card" style="margin-top:12px"><h3>Serviços que aparecem na página</h3>
+    ${D.svcList.map(s => `<div class="sw"><span>${esc(s.nome)} <span class="note">· ${brl(s.preco)} · ${esc(dur(s.dur))}</span></span><input type="checkbox" data-pub="${s.id}" ${s.publico ? 'checked' : ''}></div>`).join('') || '<p class="note">Cadastre serviços no app da agenda.</p>'}
+    <p class="note" style="margin-bottom:0">Preço e duração você muda no app da agenda, aba Preços.</p></div>
+  <div class="card" style="margin-top:12px"><h3>Bloquear datas</h3>
+    <form id="fBlq" class="grid2"><label>Dia<input type="date" id="b_data" min="${today()}" required></label><label>Motivo<input id="b_mot" placeholder="Folga, curso…"></label>
+    <label>Das (vazio = dia todo)<input type="time" id="b_i"></label><label>Até<input type="time" id="b_f"></label>
+    <button class="btn sm" style="grid-column:1/-1">Bloquear</button></form>
+    ${D.blq.map(b => `<div class="sw"><span>${esc(cap(longDate(b.data)))}${b.inicio ? ` · ${esc(b.inicio.slice(0, 5))}–${esc((b.fim || '').slice(0, 5))}` : ' · dia todo'}${b.motivo ? ` <span class="note">· ${esc(b.motivo)}</span>` : ''}</span><button class="btn sm ghost" data-delblq="${b.id}">Tirar</button></div>`).join('')}
+  </div>`;
+}
+
+async function upd(id, patch) {
+  const { error } = await sb.from('atendimentos').update(patch).eq('id', id);
+  if (error) { toast('Não salvou: ' + error.message); return false; }
+  Object.assign(D.at.find(a => a.id === id) || {}, patch); return true;
+}
+function sheet(html) { const s = document.createElement('div'); s.className = 'sheet'; s.innerHTML = `<div>${html}</div>`; s.addEventListener('click', e => { if (e.target === s || e.target.closest('[data-close]')) s.remove(); if (e.target.closest('a[data-closelater]')) setTimeout(() => s.remove(), 400); }); document.body.append(s); }
+function waSheet(title, a, tpl) {
+  const c = D.cli[a.cliente_id] || {}; const msg = fill(tpl, vars(a));
+  sheet(`<h2>${esc(title)}</h2><p class="note">Mensagem pronta para ${esc(nome(a))}:</p><div class="code" style="max-height:none;font-family:inherit">${esc(msg)}</div>
+    ${c.whats ? `<a class="btn block" data-closelater target="_blank" rel="noopener" href="${esc(wa(c.whats, msg))}">Enviar no WhatsApp</a>` : '<p class="err">Cliente sem WhatsApp cadastrado.</p>'}
+    <button class="back" data-close style="width:100%">Fechar</button>`);
+}
+
+document.addEventListener('submit', async e => {
+  e.preventDefault();
+  if (e.target.id === 'fLogin') {
+    $('#bLogin').disabled = true; $('#bLogin').textContent = 'Entrando…';
+    const { error } = await sb.auth.signInWithPassword({ email: $('#em').value.trim(), password: $('#pw').value });
+    if (error) return login(/confirm/i.test(error.message) ? 'Confirme o e-mail antes (link enviado na criação da conta).' : 'E-mail ou senha incorretos.');
+    return start();
+  }
+  if (e.target.id === 'fCfg') {
+    const v = id => $('#' + id).value;
+    const tipo = v('pix_tipo'), raw = v('pix_chave').trim();
+    const chave = raw ? normKey(tipo, raw) : '';
+    if (chave === null) { toast('Essa chave não parece um ' + $('#pix_tipo').selectedOptions[0].text + ' válido. Confere?'); $('#pix_chave').focus(); return; }
+    const wd = phone(v('whatsapp_dona'));
+    if (!/^55\d{10,11}$/.test(wd)) { toast('Confere o WhatsApp do Studio com DDD.'); return; }
+    const horarios = {}; document.querySelectorAll('.hr[data-wd]').forEach(r => { horarios[r.dataset.wd] = { aberto: r.querySelector('.ab').checked, inicio: r.querySelector('.i').value || '09:00', fim: r.querySelector('.f').value || '18:00', pausa_inicio: r.querySelector('.pi').value, pausa_fim: r.querySelector('.pf').value }; });
+    const patch = { pix_chave: chave, pix_nome: v('pix_nome').trim() || 'EVELYN FELIX', pix_cidade: v('pix_cidade').trim() || 'UBATUBA', cobranca: v('cobranca'), sinal_pct: Math.min(100, Math.max(1, +v('sinal_pct') || 50)),
+      reservas_ativas: $('#reservas_ativas').checked, whatsapp_dona: wd, nome_exibicao: v('nome_exibicao').trim() || 'Studio Flor Nails', endereco: v('endereco').trim(), regras: v('regras').trim(),
+      horarios, passo_min: Math.max(5, +v('passo_min') || 30), antecedencia_horas: Math.max(0, +v('antecedencia_horas') || 0), janela_dias: Math.min(120, Math.max(1, +v('janela_dias') || 30)), expira_horas: Math.max(1, +v('expira_horas') || 2),
+      t_reserva_ok: v('t_reserva_ok'), t_reserva_recusa: v('t_reserva_recusa') };
+    $('#bSave').disabled = true;
+    const { error } = await sb.from('config').update(patch).eq('user_id', D.uid);
+    $('#bSave').disabled = false;
+    if (error) return toast('Não salvou: ' + error.message);
+    Object.assign(D.cfg, patch); toast('Ajustes salvos ✓'); render(); return;
+  }
+  if (e.target.id === 'fBlq') {
+    const i = $('#b_i').value, f = $('#b_f').value;
+    if ((i && !f) || (!i && f) || (i && f && f <= i)) return toast('Preencha início e fim, ou deixe os dois vazios pro dia todo.');
+    const { data, error } = await sb.from('bloqueios').insert({ data: $('#b_data').value, inicio: i || null, fim: f || null, motivo: $('#b_mot').value.trim() }).select().single();
+    if (error) return toast('Não salvou: ' + error.message);
+    D.blq.push(data); D.blq.sort((a, b) => a.data.localeCompare(b.data)); toast('Data bloqueada'); render();
+  }
+});
+
+document.addEventListener('click', async e => {
+  const t = e.target.closest('button,[data-tab]'); if (!t) return;
+  if (t.id === 'sair') { await sb.auth.signOut(); return login(); }
+  if (t.dataset.tab) { D.tab = t.dataset.tab; render(); return; }
+  if (t.dataset.copylink) { copy(SF.bookingUrl(D.cfg.slug), 'Link copiado! Cola na bio e no WhatsApp.'); return; }
+  const id = t.dataset.ok || t.dataset.nao || t.dataset.pago || t.dataset.ver; const a = id && D.at.find(x => x.id === id);
+  if (t.dataset.ver && a) {
+    const { data, error } = await sb.storage.from('comprovantes').createSignedUrl(a.comprovante_path, 600);
+    if (error) return toast('Não consegui abrir o comprovante.');
+    const pdf = /\.pdf$/i.test(a.comprovante_path);
+    sheet(`<h2>Comprovante</h2><p class="note">${esc(nome(a))} · ${esc(a.codigo)} · Pix esperado ${brl(a.valor_reserva)}</p>${pdf ? `<a class="btn block ghost" href="${esc(data.signedUrl)}" target="_blank" rel="noopener">Abrir PDF</a>` : `<img src="${esc(data.signedUrl)}" alt="Comprovante de ${esc(nome(a))}">`}
+      <p class="note">Confira no app do banco se o valor caiu antes de confirmar.</p><div class="row" style="margin-top:10px"><button class="btn" data-ok="${a.id}" data-close>Confirmar Pix</button><button class="back" data-close>Fechar</button></div>`);
+    return;
+  }
+  if (t.dataset.ok && a) {
+    const pago = +a.valor_reserva || 0; const quitado = pago >= (+a.preco || 0) - 0.009;
+    if (!await upd(a.id, { status: 'confirmado', valor_pago: pago, pago: quitado, forma: 'pix' })) return;
+    render(); waSheet('Reserva confirmada ✓', a, D.cfg.t_reserva_ok); return;
+  }
+  if (t.dataset.nao && a) {
+    if (!confirm(`Cancelar a reserva de ${nome(a)} (${shortDate(a.data)} às ${a.hora})? O horário volta a ficar livre.`)) return;
+    if (!await upd(a.id, { status: 'cancelado' })) return;
+    render(); waSheet('Reserva cancelada', a, D.cfg.t_reserva_recusa); return;
+  }
+  if (t.dataset.pago && a) { if (await upd(a.id, { pago: true, valor_pago: a.preco })) { toast('Pago ✓'); render(); } return; }
+  if (t.dataset.delblq) { const { error } = await sb.from('bloqueios').delete().eq('id', t.dataset.delblq); if (error) return toast('Não removeu.'); D.blq = D.blq.filter(b => b.id !== t.dataset.delblq); render(); }
+});
+document.addEventListener('change', async e => {
+  const id = e.target.dataset.pub; if (!id) return;
+  const { error } = await sb.from('servicos').update({ publico: e.target.checked }).eq('id', id);
+  if (error) { e.target.checked = !e.target.checked; return toast('Não salvou.'); }
+  D.svc[id].publico = e.target.checked; toast(e.target.checked ? 'Aparece na página' : 'Escondido da página');
+});
+document.addEventListener('input', e => { if (e.target.id === 'whatsapp_dona' || (e.target.id === 'pix_chave' && $('#pix_tipo').value === 'celular')) e.target.value = mask(e.target.value); });
+
+let rt;
+function live() {
+  sb.channel('reservas').on('postgres_changes', { event: '*', schema: 'public', table: 'atendimentos' }, async p => {
+    if (p.eventType === 'INSERT' && p.new.origem === 'online') { await loadAll(); toast('Nova reserva de ' + nome(p.new) + ' 💅'); try { navigator.vibrate && navigator.vibrate(200); } catch {} }
+    else if (p.eventType === 'UPDATE' && p.new.status === 'confirmado' && p.new.pago_em && (D.at.find(a => a.id === p.new.id) || {}).status === 'reservado') { await loadAll(); toast('Sinal pago: ' + nome(p.new) + ' ✅'); try { navigator.vibrate && navigator.vibrate(200); } catch {} }
+    else if (p.eventType === 'UPDATE' && p.new.comprovante_path && !(D.at.find(a => a.id === p.new.id) || {}).comprovante_path) { await loadAll(); toast('Comprovante chegou: ' + nome(p.new)); }
+    else { clearTimeout(rt); rt = setTimeout(loadAll, 800); }
+    if (!document.querySelector('#fCfg')) render();
+  }).subscribe();
+  setInterval(() => { if (!document.querySelector('#fCfg') && !document.querySelector('.sheet')) loadAll().then(render); }, 120000);
+}
+sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') login(); });
+start();
+}
+</script>
+</body>
+</html>
